@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 - 2026-12-17
+
+- Each package has its own GitHub repository, <account>/com.delanordsquares.<name>, found by the topic delanord-unity-package
+- Release uploads the package source to its repository as one commit through the GitHub API (no git CLI) and tags it vX.Y.Z
+- Install has two methods: .unitypackage (into Assets/Plugins/DelanordSquares) or git URL (Packages/manifest.json, read-only)
+- Updates keep each package's install method; packages installed by git URL are detected and shown with a git URL badge
+- Setting is now the GitHub account; the old shared releases repository is no longer used
+- New packages get an MIT LICENSE.md; the Package Releaser itself is MIT licensed
+
 ## 0.5.0 - 2026-12-16
 
 - Ships AGENT-SKILL.md: instructions for AI agents to package a system and release it through the Package Releaser
