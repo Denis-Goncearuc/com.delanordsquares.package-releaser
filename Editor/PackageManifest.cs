@@ -136,6 +136,7 @@ namespace DelanordSquares.Packages
             $"    \"displayName\": \"{Escape(displayName)}\",\n" +
             $"    \"description\": \"{Escape(description)}\",\n" +
             $"    \"unity\": \"{unityVersion}\",\n" +
+            "    \"license\": \"MIT\",\n" +
             "    \"author\": {\n        \"name\": \"Delanord Squares\"\n    },\n" +
             "    \"dependencies\": {}\n" +
             "}\n";

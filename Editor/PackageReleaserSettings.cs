@@ -8,15 +8,16 @@ namespace DelanordSquares.Packages
 {
     /// <summary>
     /// Two kinds of settings:
-    /// - Repository (machine-wide, EditorPrefs): "owner/repo". Its owner is where the per-package repositories live
-    ///   (owner/com.delanordsquares.x). The repo itself is the legacy shared releases repository: still read for
-    ///   older releases, and still published to so projects on Package Releaser 0.5 or older keep updating.
+    /// - Owner (machine-wide, EditorPrefs): the GitHub account that owns the package repositories
+    ///   (owner/com.delanordsquares.x).
     /// - Home packages (per project, ProjectSettings/DelanordSquaresPackages.json): packages whose source lives
     ///   in this project. Only home packages can be released, and Install never overwrites them.
     /// </summary>
     public static class PackageReleaserSettings
     {
-        private const string RepositoryPrefKey = "DelanordSquares.PackageReleaser.Repository";
+        private const string OwnerPrefKey = "DelanordSquares.PackageReleaser.Owner";
+        // Package Releaser 0.5 and older stored "owner/repo" here; read once for the owner, left for those versions.
+        private const string OldRepositoryPrefKey = "DelanordSquares.PackageReleaser.Repository";
         private const string ProjectFile = "ProjectSettings/DelanordSquaresPackages.json";
 
         /// <summary>The default folder new packages are created in.</summary>
@@ -30,17 +31,25 @@ namespace DelanordSquares.Packages
 
         private static ProjectData _project;
 
-        /// <summary>"owner/repo", e.g. "my-account/delanord-unity-packages".</summary>
-        public static string Repository
+        /// <summary>GitHub account (user or organisation) that owns the package repositories.</summary>
+        public static string Owner
         {
-            get => EditorPrefs.GetString(RepositoryPrefKey, "");
-            set => EditorPrefs.SetString(RepositoryPrefKey, (value ?? "").Trim());
+            get
+            {
+                var owner = EditorPrefs.GetString(OwnerPrefKey, "");
+                if (owner.Length > 0) return owner;
+                var old = EditorPrefs.GetString(OldRepositoryPrefKey, "");
+                return old.Contains("/") ? old.Substring(0, old.IndexOf('/')) : "";
+            }
+            set
+            {
+                var owner = (value ?? "").Trim();
+                if (owner.Contains("/")) owner = owner.Substring(0, owner.IndexOf('/'));
+                EditorPrefs.SetString(OwnerPrefKey, owner);
+            }
         }
 
-        public static bool HasRepository => Repository.Contains("/");
-
-        /// <summary>GitHub account or organisation that owns the package repositories.</summary>
-        public static string Owner => HasRepository ? Repository.Substring(0, Repository.IndexOf('/')) : "";
+        public static bool HasOwner => Owner.Length > 0;
 
         public static IReadOnlyList<string> HomePackages => Project.homePackages;
 

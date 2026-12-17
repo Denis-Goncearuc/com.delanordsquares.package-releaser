@@ -33,11 +33,11 @@ namespace DelanordSquares.Packages
             root.style.paddingTop = 6;
 
             var repoRow = Row();
-            var repoField = new TextField("GitHub repository") { value = PackageReleaserSettings.Repository, isDelayed = true, tooltip = "owner/repo. Each package gets its own repository under this owner (owner/com.delanordsquares.x); this repo is the legacy shared one, still published to for projects on Package Releaser 0.5 or older." };
+            var repoField = new TextField("GitHub account") { value = PackageReleaserSettings.Owner, isDelayed = true, tooltip = "Owner of the package repositories: each package has its own private repository, <account>/com.delanordsquares.<name>, created on its first release." };
             repoField.style.flexGrow = 1;
             repoField.RegisterValueChangedCallback(e =>
             {
-                PackageReleaserSettings.Repository = e.newValue;
+                PackageReleaserSettings.Owner = e.newValue;
                 RefreshAll();
             });
             repoRow.Add(repoField);
@@ -62,9 +62,9 @@ namespace DelanordSquares.Packages
             _local = PackageReleaser.FindLocal();
             _remote = new List<RemoteRelease>();
 
-            if (!PackageReleaserSettings.HasRepository)
+            if (!PackageReleaserSettings.HasOwner)
             {
-                _remoteStatus = "Set the repository (owner/repo) to release and install packages.";
+                _remoteStatus = "Set the GitHub account to release and install packages.";
             }
             else if (!GitHubCli.IsSignedIn(out var ghMessage))
             {
@@ -75,7 +75,7 @@ namespace DelanordSquares.Packages
                 try
                 {
                     _remote = PackageReleaser.ListRemote();
-                    _remoteStatus = $"gh signed in. {_remote.Count} release(s) on {PackageReleaserSettings.Repository}.";
+                    _remoteStatus = $"gh signed in. {_remote.Count} release(s) in {PackageReleaserSettings.Owner}'s package repositories.";
                 }
                 catch (Exception e)
                 {
@@ -118,9 +118,7 @@ namespace DelanordSquares.Packages
         {
             var card = Card();
             var isHome = PackageReleaserSettings.IsHome(manifest.name);
-            var latest = _remote.FirstOrDefault(r => r.PackageName == manifest.name
-                && (!manifest.IsGit || r.Repository == PackageRepository.For(manifest.name)));
-            var hasGitRelease = _remote.Any(r => r.PackageName == manifest.name && r.Repository == PackageRepository.For(manifest.name));
+            var latest = _remote.FirstOrDefault(r => r.PackageName == manifest.name);
 
             var title = Row();
             title.Add(Bold($"{manifest.displayName}  {manifest.version}"));
@@ -159,13 +157,6 @@ namespace DelanordSquares.Packages
             else if (isHome)
             {
                 card.Add(Note($"Source: github.com/{PackageRepository.For(manifest.name)}"));
-                var pushRow = Row();
-                var message = new TextField { tooltip = "Commit message: what changed. Push sends the source to the package's repository without changing the version." };
-                message.style.flexGrow = 1;
-                pushRow.Add(message);
-                pushRow.Add(new Button(() => Run("Pushing", () => PackageReleaser.Push(manifest.name, message.value))) { text = "Push" });
-                card.Add(pushRow);
-
                 var bump = new EnumField("Bump", VersionBump.Patch);
                 var notes = new TextField("Notes") { multiline = true, tooltip = "One change per line. Goes into CHANGELOG.md and the GitHub release." };
                 notes.style.minHeight = 38;
@@ -183,19 +174,10 @@ namespace DelanordSquares.Packages
                 })) { text = "Export only" });
                 card.Add(buttons);
             }
-            else
+            else if (latest != null && SemVer.TryParse(manifest.version, out var localVersion) && latest.SemVer > localVersion)
             {
-                var row = Row();
-                if (latest != null && SemVer.TryParse(manifest.version, out var localVersion) && latest.SemVer > localVersion)
-                    row.Add(new Button(() => Run("Updating", () => PackageReleaser.Install(manifest.name, latest.Version)))
-                        { text = $"Update to {latest.Version}" });
-                if (hasGitRelease)
-                    row.Add(new Button(() => Run("Switching", () => PackageReleaser.InstallGit(manifest.name)))
-                    {
-                        text = "Switch to git URL",
-                        tooltip = $"Remove this copy and let the Package Manager install {PackageRepository.GitUrl(manifest.name)} at its latest tag instead."
-                    });
-                if (row.childCount > 0) card.Add(row);
+                card.Add(new Button(() => Run("Updating", () => PackageReleaser.Install(manifest.name, latest.Version)))
+                    { text = $"Update to {latest.Version}" });
             }
 
             return card;
@@ -211,18 +193,16 @@ namespace DelanordSquares.Packages
             var popup = new PopupField<string>(versions, 0);
             popup.style.minWidth = 80;
             row.Add(popup);
-            row.Add(new Button(() => Run("Installing", () => PackageReleaser.Install(packageName, popup.value)))
-                { text = "Install", tooltip = "Import the .unitypackage into Assets/Plugins/DelanordSquares." });
-            var gitButton = new Button(() => Run("Installing", () => PackageReleaser.InstallGit(packageName, popup.value)))
+            var methods = new List<string> { ".unitypackage", "git URL" };
+            var method = new PopupField<string>(methods, 0)
             {
-                text = "Install (git URL)",
-                tooltip = $"Let the Package Manager install {PackageRepository.GitUrl(packageName)}#v<version> (read-only, in Library/PackageCache). Needs a version tagged on the package's own repository."
+                tooltip = ".unitypackage: imported into Assets/Plugins/DelanordSquares/.\n" +
+                          $"git URL: {PackageRepository.GitUrl(packageName)}#v<version> added to Packages/manifest.json; the Package Manager installs it read-only."
             };
-            void UpdateGitButton() => gitButton.SetEnabled(_remote.Any(r => r.PackageName == packageName && r.Version == popup.value
-                && r.Repository == PackageRepository.For(packageName)));
-            popup.RegisterValueChangedCallback(_ => UpdateGitButton());
-            UpdateGitButton();
-            row.Add(gitButton);
+            method.style.minWidth = 100;
+            row.Add(method);
+            row.Add(new Button(() => Run("Installing", () =>
+                PackageReleaser.Install(packageName, popup.value, method.index == 1 ? "git" : "unitypackage"))) { text = "Install" });
             card.Add(row);
             return card;
         }

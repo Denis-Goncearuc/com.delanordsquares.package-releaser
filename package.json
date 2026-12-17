@@ -4,6 +4,7 @@
     "displayName": "Package Releaser",
     "description": "Releases Delanord Squares packages as versioned .unitypackage files on GitHub Releases, and installs or updates them in other projects.",
     "unity": "6000.3",
+    "license": "MIT",
     "author": {
         "name": "Delanord Squares"
     },

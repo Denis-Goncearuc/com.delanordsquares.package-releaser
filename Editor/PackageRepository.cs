@@ -1,23 +1,24 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using UnityEditor;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace DelanordSquares.Packages
 {
     /// <summary>
-    /// Each package has its own GitHub repository, named after the package id (owner/com.delanordsquares.x), whose
-    /// root is the package folder: the layout UPM git URLs and git submodules need. The home project keeps the
-    /// source in its own folder (Assets/Plugins/DelanordSquares/...); <see cref="Push"/> mirrors that folder into a
-    /// working clone in Library/DelanordSquares/Repos and commits and pushes it, without touching the version.
+    /// Each package has its own private GitHub repository, named after the package id (owner/com.delanordsquares.x),
+    /// whose root is the package folder: what a Package Manager git URL needs. The source goes there only on
+    /// Release, as one commit per version, uploaded through the GitHub API by gh (no git, no local clones).
     /// </summary>
     public static class PackageRepository
     {
         /// <summary>GitHub topic that marks package repositories, so the Releaser can list them.</summary>
         public const string Topic = "delanord-unity-package";
 
-        private const string ClonesFolder = "Library/DelanordSquares/Repos";
         private const string Branch = "main";
+        private const string WorkFolder = "Library/DelanordSquares/Packages";
 
         /// <summary>"owner/com.delanordsquares.x".</summary>
         public static string For(string packageName) =>
@@ -26,37 +27,44 @@ namespace DelanordSquares.Packages
         public static string GitUrl(string packageName) => $"https://github.com/{For(packageName)}.git";
 
         /// <summary>
-        /// Commits the package folder to its repository and pushes it, creating the repository the first time.
-        /// No version bump, no changelog entry, no release: for the many small fixes between releases.
+        /// Makes the repository's main branch exactly the package folder, as one commit, and returns its SHA.
+        /// Only new or changed files are uploaded; files no longer in the folder are dropped.
         /// </summary>
-        public static string Push(PackageManifest manifest, string message)
+        public static string Upload(PackageManifest manifest, string message, string branch = Branch)
         {
-            if (string.IsNullOrWhiteSpace(message)) throw new Exception("Write a commit message (what changed).");
             Ensure(manifest);
+            var repo = For(manifest.name);
 
-            var clone = PrepareClone(manifest.name);
-            Mirror(manifest.FolderPath, clone);
+            var head = Api($"repos/{repo}/git/ref/heads/{branch}", ".object.sha").Trim();
+            var headTree = Api($"repos/{repo}/git/commits/{head}", ".tree.sha").Trim();
+            var existing = Api($"repos/{repo}/git/trees/{headTree}?recursive=1",
+                    ".tree[] | select(.type == \"blob\") | .path + \"\\t\" + .sha")
+                .Split('\n').Select(l => l.Trim().Split('\t')).Where(p => p.Length == 2)
+                .ToDictionary(p => p[0], p => p[1]);
 
-            Git(clone, "add", "-A").ThrowIfFailed("git add");
-            if (string.IsNullOrWhiteSpace(Git(clone, "status", "--porcelain").Output))
-                return $"{manifest.name}: nothing to push, {For(manifest.name)} already has this source.";
+            var source = Path.GetFullPath(manifest.FolderPath);
+            var entries = new List<string>();
+            foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.Ordinal))
+            {
+                var path = file.Substring(source.Length + 1).Replace('\\', '/');
+                var bytes = File.ReadAllBytes(file);
+                var sha = BlobSha(bytes);
+                if (!existing.TryGetValue(path, out var remoteSha) || remoteSha != sha)
+                    sha = Post($"repos/{repo}/git/blobs",
+                        "{\"encoding\":\"base64\",\"content\":\"" + Convert.ToBase64String(bytes) + "\"}", ".sha").Trim();
+                entries.Add($"{{\"path\":{Json(path)},\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"{sha}\"}}");
+            }
 
-            Git(clone, "commit", "-q", "-m", message.Trim()).ThrowIfFailed("git commit");
-            Git(clone, 300_000, "push", "-q", "origin", "HEAD:" + Branch).ThrowIfFailed($"Pushing to {For(manifest.name)}");
-            var commit = Git(clone, "rev-parse", "--short", "HEAD").Output.Trim();
-            return $"Pushed {manifest.name} ({commit}) to {For(manifest.name)}";
+            var tree = Post($"repos/{repo}/git/trees", "{\"tree\":[" + string.Join(",", entries) + "]}", ".sha").Trim();
+            if (tree == headTree) return head; // the repository already has exactly this source
+
+            var commit = Post($"repos/{repo}/git/commits",
+                $"{{\"message\":{Json(message)},\"tree\":\"{tree}\",\"parents\":[\"{head}\"]}}", ".sha").Trim();
+            Post($"repos/{repo}/git/refs/heads/{branch}", $"{{\"sha\":\"{commit}\"}}", ".object.sha", "PATCH");
+            return commit;
         }
 
-        /// <summary>Tags the pushed source as vX.Y.Z (the ref a UPM git URL points at) and pushes the tag.</summary>
-        public static void Tag(PackageManifest manifest, string version)
-        {
-            var clone = PrepareClone(manifest.name);
-            var tag = "v" + version;
-            Git(clone, "tag", "-f", tag).ThrowIfFailed($"git tag {tag}");
-            Git(clone, 120_000, "push", "-q", "-f", "origin", "refs/tags/" + tag).ThrowIfFailed($"Pushing tag {tag}");
-        }
-
-        /// <summary>Creates the private repository (marked with <see cref="Topic"/>) when it doesn't exist yet.</summary>
+        /// <summary>Creates the private repository (with a README, so main exists) when it doesn't exist yet.</summary>
         public static void Ensure(PackageManifest manifest)
         {
             var repo = For(manifest.name);
@@ -64,104 +72,59 @@ namespace DelanordSquares.Packages
 
             GitHubCli.Run(new[]
             {
-                "repo", "create", repo, "--private",
+                "repo", "create", repo, "--private", "--add-readme",
                 "--description", $"{manifest.displayName}: {manifest.description}".Trim(' ', ':')
             }, 60_000).ThrowIfFailed($"Creating repository {repo}");
             GitHubCli.Run(new[] { "repo", "edit", repo, "--add-topic", Topic }, 60_000).ThrowIfFailed($"Tagging {repo} with {Topic}");
         }
 
-        // CLONE ---------------------------------------------------------------------------------
+        // GITHUB API ----------------------------------------------------------------------------
 
-        /// <summary>A working clone in Library, on the latest pushed commit (or empty for a new repository).</summary>
-        private static string PrepareClone(string packageName)
+        private static string Api(string path, string jq) =>
+            GitHubCli.Run(new[] { "api", path, "--jq", jq }, 120_000).ThrowIfFailed("GitHub API " + path).Output;
+
+        private static string Post(string path, string body, string jq, string method = "POST")
         {
-            var clone = Path.GetFullPath(Path.Combine(ClonesFolder, PackageManifest.ToFullName(packageName)));
-            if (!Directory.Exists(Path.Combine(clone, ".git")))
+            Directory.CreateDirectory(WorkFolder);
+            var file = Path.GetFullPath(WorkFolder + "/api-body.json");
+            File.WriteAllText(file, body);
+            try
             {
-                Directory.CreateDirectory(clone);
-                Git(clone, "init", "-q").ThrowIfFailed("git init");
-                Git(clone, "remote", "add", "origin", GitUrl(packageName)).ThrowIfFailed("git remote add");
+                return GitHubCli.Run(new[] { "api", "-X", method, path, "--input", file, "--jq", jq }, 300_000)
+                    .ThrowIfFailed("GitHub API " + path).Output;
             }
-
-            Git(clone, 300_000, "fetch", "-q", "--tags", "origin").ThrowIfFailed($"Fetching {For(packageName)}");
-            if (Git(clone, "rev-parse", "--verify", "-q", "origin/" + Branch).Success)
-                Git(clone, "checkout", "-q", "-B", Branch, "origin/" + Branch).ThrowIfFailed("git checkout");
-            else
-                Git(clone, "checkout", "-q", "--orphan", Branch); // new repository: first commit starts here
-            return clone;
+            finally { File.Delete(file); }
         }
 
-        /// <summary>Makes the clone's files exactly the package folder's (everything but .git).</summary>
-        private static void Mirror(string packageFolder, string clone)
+        /// <summary>The SHA git gives a file's content, to skip uploading files the repository already has.</summary>
+        private static string BlobSha(byte[] content)
         {
-            foreach (var dir in Directory.GetDirectories(clone).Where(d => Path.GetFileName(d) != ".git"))
-                Directory.Delete(dir, true);
-            foreach (var file in Directory.GetFiles(clone))
-                File.Delete(file);
+            using var sha1 = SHA1.Create();
+            var header = Encoding.ASCII.GetBytes($"blob {content.Length}\0");
+            sha1.TransformBlock(header, 0, header.Length, null, 0);
+            sha1.TransformFinalBlock(content, 0, content.Length);
+            return string.Concat(sha1.Hash.Select(b => b.ToString("x2")));
+        }
 
-            var source = Path.GetFullPath(packageFolder);
-            foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories))
+        private static string Json(string s)
+        {
+            var sb = new StringBuilder("\"");
+            foreach (var c in s)
             {
-                var target = Path.Combine(clone, file.Substring(source.Length + 1));
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(file, target, true);
+                switch (c)
+                {
+                    case '"': sb.Append("\\\""); break;
+                    case '\\': sb.Append("\\\\"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        if (c < ' ') sb.Append("\\u").Append(((int)c).ToString("x4"));
+                        else sb.Append(c);
+                        break;
+                }
             }
-        }
-
-        // GIT -----------------------------------------------------------------------------------
-
-        private static GitHubCli.Result Git(string workingDirectory, params string[] args) => Git(workingDirectory, 120_000, args);
-
-        private static GitHubCli.Result Git(string workingDirectory, int timeoutMs, params string[] args)
-        {
-            // gh supplies the GitHub credentials, so this works wherever gh is signed in.
-            var gh = GitHubCli.Executable?.Replace('\\', '/');
-            var withAuth = gh == null
-                ? args
-                : new[] { "-c", "credential.https://github.com.helper=", "-c", $"credential.https://github.com.helper=!'{gh}' auth git-credential" }
-                    .Concat(args).ToArray();
-            return GitHubCli.Execute(GitExecutable, withAuth, timeoutMs, workingDirectory, info =>
-            {
-                info.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
-                info.EnvironmentVariables["GH_PROMPT_DISABLED"] = "1";
-            });
-        }
-
-        private static string GitExecutable
-        {
-            get
-            {
-                var exe = Environment.OSVersion.Platform == PlatformID.Win32NT ? "git.exe" : "git";
-                return (Environment.GetEnvironmentVariable("PATH") ?? "")
-                    .Split(Path.PathSeparator)
-                    .Where(p => !string.IsNullOrWhiteSpace(p))
-                    .Select(p => Path.Combine(p.Trim(), exe))
-                    .Concat(new[]
-                    {
-                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "cmd", exe),
-                        "/usr/bin/git",
-                        "/opt/homebrew/bin/git"
-                    })
-                    .FirstOrDefault(File.Exists)
-                    ?? throw new Exception("git not found. Install Git for Windows: winget install Git.Git");
-            }
-        }
-
-        /// <summary>For the window: whether git is available.</summary>
-        public static bool GitInstalled
-        {
-            get
-            {
-                try { return GitExecutable != null; }
-                catch { return false; }
-            }
-        }
-
-        [MenuItem("Tools/Delanord Squares/Open Package Clones Folder")]
-        private static void OpenClones()
-        {
-            Directory.CreateDirectory(ClonesFolder);
-            EditorUtility.RevealInFinder(ClonesFolder);
+            return sb.Append('"').ToString();
         }
     }
 }

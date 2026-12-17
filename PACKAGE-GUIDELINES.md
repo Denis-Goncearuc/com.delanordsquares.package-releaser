@@ -92,10 +92,8 @@ and re-imported on update.
 - Renaming a serialized field: `[FormerlySerializedAs]`. Moving or renaming a type that can be stored in data:
   `[MovedFrom]`, plus a MAJOR or at least a CHANGELOG warning.
 - Every version gets a CHANGELOG entry (`## X.Y.Z - YYYY-MM-DD`, one change per line).
-- Tags: `vX.Y.Z` in the package's own repository (what a UPM git URL points at); releases are also copied to the
-  legacy shared repository as `<short-name>/vX.Y.Z` for projects on Package Releaser 0.5 or older.
-- Fixes go to the package repository with **Push** (no version change). Release a version when it is worth one,
-  not after every fix.
+- Tags: `vX.Y.Z` in the package's own repository, one commit per release (what a git URL install points at).
+- Release a version when it is worth one, not after every fix.
 - Only edit a package in its home project. Elsewhere, update it.
 
 ## 8. Before releasing, check
