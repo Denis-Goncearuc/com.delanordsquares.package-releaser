@@ -40,7 +40,8 @@ versioned releases (a `.unitypackage` per version, and a `vX.Y.Z` tag a UPM git 
    shared repo). git must be installed too; gh supplies its GitHub sign-in.
 
 ## Window
-- Packages are found in `Assets/` and, as **embedded**, in `Packages/` (git submodules or local folders).
+- Packages are found in `Assets/`, as **embedded** in `Packages/` (git submodules or local folders), and as **git URL**
+  installs of the Package Manager (see below).
   Embedded packages are listed only: git versions them, so the Releaser never exports or overwrites them.
 - **In this project**: every package with its version, home/installed badge and the latest version on GitHub.
   - Home packages: write a message and **Push** to send the source to the package's repo without a new version.
@@ -66,6 +67,7 @@ unity command eval 'return DelanordSquares.Packages.PackageReleaser.Status();'
 unity command eval 'return DelanordSquares.Packages.PackageReleaser.Push("icon-assigner", "Fix tint preview");'
 unity command eval 'return DelanordSquares.Packages.PackageReleaser.Release("icon-assigner", "minor", "Add tint preview");'
 unity command eval 'return DelanordSquares.Packages.PackageReleaser.Install("icon-assigner");'
+unity command eval 'return DelanordSquares.Packages.PackageReleaser.InstallGit("icon-assigner");'   # by git URL, latest tag
 unity command eval 'return DelanordSquares.Packages.PackageReleaser.Create("my-tool", "My Tool", "What it does");'
 unity command eval 'return DelanordSquares.Packages.PackageReleaser.Export("icon-assigner");'
 ```
@@ -86,11 +88,20 @@ to keep your own edits. `Tools > Delanord Squares > Install Agent Skill` install
 - `PackageReleaserWindow.cs`: the UI Toolkit window.
 - `AgentSkillInstaller.cs`: installs `AGENT-SKILL.md` as a Claude Code skill.
 
-## As a UPM git URL
-A package repo can also be installed by the Package Manager (read-only, in `Library/PackageCache`):
-`https://github.com/<owner>/com.delanordsquares.<name>.git#vX.Y.Z` (without `#...`: the latest pushed source).
-The repos are private, so git on that machine needs GitHub access (`gh auth setup-git`). The Releaser doesn't list or
-update git URL installs yet.
+## Git URL installs
+A package can also be installed by the Package Manager from its repo instead of as a `.unitypackage`: read-only, in
+`Library/PackageCache`, nothing of it in `Assets/`. **Install (git URL)** on the GitHub card (or `InstallGit(name,
+version)`) writes `"com.delanordsquares.<name>": "https://github.com/<owner>/com.delanordsquares.<name>.git#vX.Y.Z"`
+into `Packages/manifest.json` and resolves.
+- Pinned to a release tag, so only versions released on the package's own repo (0.6 and later) can be installed this way.
+- **Switch to git URL** on an installed `.unitypackage` copy removes the copy and installs the git URL; GUIDs are the
+  same, so references survive.
+- Delanord dependencies are installed by git URL too (the Package Manager can't resolve them); `com.unity.*`
+  dependencies are resolved by the Package Manager itself.
+- Git installs show a **git URL** badge. Install, Update and Update all keep them on git: they change the `#vX.Y.Z`.
+- To edit a package, edit it in its home project, never in `Library/PackageCache`.
+- The repos are private: the Package Manager uses the machine's git, which needs GitHub access (Git for Windows'
+  Credential Manager, or `gh auth setup-git`).
 
 ## Bootstrapping a new project
 Download `package-releaser` from the repository's Releases page (or copy the `.unitypackage`) and import it once by

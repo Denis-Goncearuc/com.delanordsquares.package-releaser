@@ -25,6 +25,7 @@ unity command eval "return $P.Export(\"my-tool\");"                        # loc
 unity command eval "return $P.Push(\"my-tool\", \"Fix X\");"                # commit + push the source, no new version
 unity command eval "return $P.Release(\"my-tool\", \"patch\", \"Fix X\nAdd Y\");"   # none|patch|minor|major
 unity command eval "return $P.Install(\"my-tool\");"                       # latest; or Install(name, \"1.2.0\")
+unity command eval "return $P.InstallGit(\"my-tool\");"                    # by git URL in Packages/manifest.json (read-only)
 unity command eval "return $P.UpdateAll();"                                # every installed package with a newer release
 ```
 
@@ -48,7 +49,9 @@ scripts use `unity command eval_file --file <path.cs>`.
 - Each package has its own private repo, `owner/com.delanordsquares.<name>`, holding its source. Fixes go there with
   **Push** (commit + push, no version change). **Release** only when the user asks for a new version: versions should
   not grow with every fix.
-- Pushing, releasing and installing go to / come from GitHub: ask the user before Push, Release, Install and UpdateAll
+- A package installed by git URL lives read-only in `Library/PackageCache`: never edit it there. Install/UpdateAll
+  keep it on git; only versions released on its own repo (tag `vX.Y.Z`) can be installed by git URL.
+- Pushing, releasing and installing go to / come from GitHub: ask the user before Push, Release, Install, InstallGit and UpdateAll
   (state the package and the message, or the version bump and notes). Status, Export and reading are fine without
   asking.
 - Package names: `com.delanordsquares.<lowercase-dashes>`, author "Delanord Squares".
