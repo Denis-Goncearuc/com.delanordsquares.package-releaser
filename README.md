@@ -2,7 +2,8 @@
 
 `com.delanordsquares.package-releaser` by Delanord Squares. Editor only.
 
-Shares code between Unity projects as versioned `.unitypackage` files stored on **GitHub Releases**.
+Shares code between Unity projects. Each package has its own private GitHub repository holding its source, with
+versioned releases (a `.unitypackage` per version, and a `vX.Y.Z` tag a UPM git URL can point at).
 `Tools > Delanord Squares > Package Releaser`.
 
 ## Concepts
@@ -16,9 +17,17 @@ Shares code between Unity projects as versioned `.unitypackage` files stored on 
 - **Home project**: the project that holds a package's source. Listed per project in
   `ProjectSettings/DelanordSquaresPackages.json` (the **Home** toggle). Only home packages can be released; Install
   never overwrites one. Edit a package only in its home project: in other projects it is replaced on every update.
-- **Repository**: one private GitHub repo (`owner/repo`, set in the window, saved per machine) that holds only
-  releases. It is created on the first release. Each release is tagged `<name>/vX.Y.Z` (e.g. `icon-assigner/v1.2.0`)
-  and has two files: `com.delanordsquares.<name>-X.Y.Z.unitypackage` and its `package.json`.
+- **Package repositories**: one private repo per package, named after the package id
+  (`owner/com.delanordsquares.icon-assigner`), with the package folder as its root, so it also works as a UPM git URL
+  or a git submodule. Marked with the GitHub topic `delanord-unity-package`, which is how the Releaser finds them.
+  Created by the first Push or Release. The home project keeps the source in its own folder; a working clone per
+  package lives in `Library/DelanordSquares/Repos/` (`Tools > Delanord Squares > Open Package Clones Folder`).
+- **Push vs Release**: **Push** commits the package folder to its repo and pushes it, with a message and no version
+  change: use it for every fix. **Release** is the deliberate step: bump, changelog entry, push, tag `vX.Y.Z`, and a
+  GitHub release with `com.delanordsquares.<name>-X.Y.Z.unitypackage` and its `package.json`.
+- **Legacy shared repository** (`owner/repo`, set in the window, saved per machine; its owner is also the owner of
+  the package repos): where releases went before 0.6 (tags `<name>/vX.Y.Z`). Still read for old releases, and every
+  release is copied there so projects on Package Releaser 0.5 or older keep updating. Drop it once none are left.
 - **Project data stays outside the package folder** (config assets, generated files): an update deletes the folder
   before importing, so files removed in a new version don't linger. GUIDs come back with the import, so references
   to the package's scripts and assets survive.
@@ -27,14 +36,17 @@ Shares code between Unity projects as versioned `.unitypackage` files stored on 
 1. Install the GitHub CLI and sign in (it holds the credentials; this tool stores no token):
    `winget install GitHub.cli`, then `gh auth login`. Restart Unity if gh was installed while it was open (or set
    the gh path; it is also looked for in Program Files).
-2. Open the window and set **GitHub repository**.
+2. Open the window and set **GitHub repository** (`owner/repo`: the owner of the package repos, and the legacy
+   shared repo). git must be installed too; gh supplies its GitHub sign-in.
 
 ## Window
 - Packages are found in `Assets/` and, as **embedded**, in `Packages/` (git submodules or local folders).
   Embedded packages are listed only: git versions them, so the Releaser never exports or overwrites them.
 - **In this project**: every package with its version, home/installed badge and the latest version on GitHub.
-  - Home packages: pick **Bump** (Patch/Minor/Major/None), write **Notes** (one change per line), **Release**.
-    That bumps the version in `package.json`, adds the entry to `CHANGELOG.md`, exports, and publishes the GitHub release.
+  - Home packages: write a message and **Push** to send the source to the package's repo without a new version.
+    Pick **Bump** (Patch/Minor/Major/None), write **Notes** (one change per line), **Release**.
+    That bumps the version in `package.json`, adds the entry to `CHANGELOG.md`, exports, pushes the source, tags it
+    `vX.Y.Z` and publishes the GitHub release.
     If publishing fails, the version and changelog are put back. **Export only** writes the `.unitypackage` to
     `Library/DelanordSquares/Packages/` without publishing.
   - Installed packages: **Update to X** when GitHub has a newer version.
@@ -51,6 +63,7 @@ summary string and throwing with a readable message on errors. Claude calls them
 
 ```bash
 unity command eval 'return DelanordSquares.Packages.PackageReleaser.Status();'
+unity command eval 'return DelanordSquares.Packages.PackageReleaser.Push("icon-assigner", "Fix tint preview");'
 unity command eval 'return DelanordSquares.Packages.PackageReleaser.Release("icon-assigner", "minor", "Add tint preview");'
 unity command eval 'return DelanordSquares.Packages.PackageReleaser.Install("icon-assigner");'
 unity command eval 'return DelanordSquares.Packages.PackageReleaser.Create("my-tool", "My Tool", "What it does");'
@@ -68,9 +81,16 @@ to keep your own edits. `Tools > Delanord Squares > Install Agent Skill` install
 ## Files
 - `PackageReleaser.cs`: the workflow (find, create, export, release, list, install/update with dependencies, status).
 - `PackageManifest.cs`: reads `package.json` (and `package-info.json` of copies installed from the 0.x/1.0.0 releases), writes its version. `SemVer.cs`: versions and bumps.
-- `GitHubCli.cs`: finds and runs `gh`. `PackageReleaserSettings.cs`: repository (EditorPrefs) and home packages.
+- `PackageRepository.cs`: the per-package repositories: create, mirror the folder into a clone, commit, push, tag.
+- `GitHubCli.cs`: finds and runs `gh` (and runs other programs, e.g. git). `PackageReleaserSettings.cs`: repository (EditorPrefs) and home packages.
 - `PackageReleaserWindow.cs`: the UI Toolkit window.
 - `AgentSkillInstaller.cs`: installs `AGENT-SKILL.md` as a Claude Code skill.
+
+## As a UPM git URL
+A package repo can also be installed by the Package Manager (read-only, in `Library/PackageCache`):
+`https://github.com/<owner>/com.delanordsquares.<name>.git#vX.Y.Z` (without `#...`: the latest pushed source).
+The repos are private, so git on that machine needs GitHub access (`gh auth setup-git`). The Releaser doesn't list or
+update git URL installs yet.
 
 ## Bootstrapping a new project
 Download `package-releaser` from the repository's Releases page (or copy the `.unitypackage`) and import it once by
