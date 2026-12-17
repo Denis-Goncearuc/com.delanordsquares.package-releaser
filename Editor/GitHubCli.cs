@@ -33,7 +33,7 @@ namespace DelanordSquares.Packages
 
             public Result ThrowIfFailed(string what)
             {
-                if (!Success) throw new Exception($"{what} failed (exit {ExitCode}): {Error.Trim()} {Output.Trim()}".Trim());
+                if (!Success) throw new Exception($"{what} failed (gh exit {ExitCode}): {Error.Trim()} {Output.Trim()}".Trim());
                 return this;
             }
         }
@@ -90,17 +90,7 @@ namespace DelanordSquares.Packages
         public static Result Run(string[] args, int timeoutMs = DefaultTimeoutMs)
         {
             var exe = Executable ?? throw new Exception("GitHub CLI (gh) not found. Install it: winget install GitHub.cli, then run: gh auth login");
-            return Execute(exe, args, timeoutMs, null, info =>
-            {
-                info.EnvironmentVariables["GH_PROMPT_DISABLED"] = "1";
-                info.EnvironmentVariables["NO_COLOR"] = "1";
-                info.EnvironmentVariables["GH_NO_UPDATE_NOTIFIER"] = "1";
-            });
-        }
 
-        /// <summary>Runs a command-line program without a window and returns its exit code and output.</summary>
-        public static Result Execute(string exe, string[] args, int timeoutMs, string workingDirectory, Action<ProcessStartInfo> configure = null)
-        {
             var info = new ProcessStartInfo(exe, string.Join(" ", args.Select(Quote)))
             {
                 UseShellExecute = false,
@@ -109,18 +99,20 @@ namespace DelanordSquares.Packages
                 CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = workingDirectory ?? Directory.GetCurrentDirectory()
+                WorkingDirectory = Directory.GetCurrentDirectory()
             };
-            configure?.Invoke(info);
+            info.EnvironmentVariables["GH_PROMPT_DISABLED"] = "1";
+            info.EnvironmentVariables["NO_COLOR"] = "1";
+            info.EnvironmentVariables["GH_NO_UPDATE_NOTIFIER"] = "1";
 
-            using var process = Process.Start(info) ?? throw new Exception($"Could not start {Path.GetFileName(exe)}.");
+            using var process = Process.Start(info) ?? throw new Exception("Could not start gh.");
             var output = process.StandardOutput.ReadToEndAsync();
             var error = process.StandardError.ReadToEndAsync();
 
             if (!process.WaitForExit(timeoutMs))
             {
                 try { process.Kill(); } catch { /* already gone */ }
-                throw new TimeoutException($"{Path.GetFileName(exe)} {string.Join(" ", args)} did not finish in {timeoutMs / 1000}s.");
+                throw new TimeoutException($"gh {string.Join(" ", args)} did not finish in {timeoutMs / 1000}s.");
             }
 
             process.WaitForExit();

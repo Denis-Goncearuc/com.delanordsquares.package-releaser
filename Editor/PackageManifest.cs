@@ -39,14 +39,8 @@ namespace DelanordSquares.Packages
         /// <summary>The manifest file this was read from (package.json, or package-info.json for old copies).</summary>
         public string ManifestPath;
 
-        /// <summary>For a package the Package Manager installed from a git URL: that URL with its #ref, else null.</summary>
-        public string GitUrl;
-
-        /// <summary>Installed by the Package Manager from a git URL (read-only, in Library/PackageCache).</summary>
-        public bool IsGit => !string.IsNullOrEmpty(GitUrl);
-
         /// <summary>True for a package under Packages/ (git submodule or local folder): git owns it, not the Releaser.</summary>
-        public bool IsEmbedded => FolderPath != null && FolderPath.StartsWith("Packages/") && !IsGit;
+        public bool IsEmbedded => FolderPath != null && FolderPath.StartsWith("Packages/");
 
         public bool IsLegacy => ManifestPath != null && ManifestPath.EndsWith(LegacyFileName);
 

@@ -15,8 +15,6 @@ namespace DelanordSquares.Packages
         public string Version;
         public string Tag;
         public string PublishedAt;
-        /// <summary>"owner/repo" the release lives on: the package's own repository, or the legacy shared one.</summary>
-        public string Repository;
         public SemVer SemVer => SemVer.Parse(Version);
     }
 
@@ -25,12 +23,10 @@ namespace DelanordSquares.Packages
     /// `unity command eval`) do exactly the same thing. Methods that change something return a
     /// one-line summary and throw with a readable message when something is wrong.
     ///
-    /// Packages are folders with a package.json (UPM format, see PACKAGE-GUIDELINES.md). Each package has its own
-    /// GitHub repository (<see cref="PackageRepository"/>): <see cref="Push"/> sends the source there without a
-    /// version change; <see cref="Release"/> bumps the version, pushes, tags vX.Y.Z and creates a GitHub release with
-    /// the .unitypackage and package.json attached (so dependencies are known before anything is imported). Releases
-    /// are also copied to the legacy shared repository for projects on Package Releaser 0.5 or older. Embedded
-    /// packages in Packages/ (git submodules) are listed but left to git.
+    /// Packages are folders with a package.json (UPM format, see PACKAGE-GUIDELINES.md). Each release is a GitHub
+    /// release on <see cref="PackageReleaserSettings.Repository"/> with two files attached: the .unitypackage and its
+    /// package.json (so dependencies are known before anything is imported). Embedded packages in Packages/ (git
+    /// submodules) are listed but left to git.
     /// </summary>
     public static class PackageReleaser
     {
@@ -97,18 +93,6 @@ namespace DelanordSquares.Packages
                     var name = PackageManifest.Load(path).name;
                     Add(path, "Packages/" + name);
                 }
-
-            // Git URL installs: the Package Manager keeps them read-only in Library/PackageCache.
-            foreach (var info in UnityEditor.PackageManager.PackageInfo.GetAllRegisteredPackages())
-            {
-                if (info.source != UnityEditor.PackageManager.PackageSource.Git || !info.name.StartsWith(PackageManifest.Prefix)) continue;
-                var path = Path.Combine(info.resolvedPath, PackageManifest.FileName).Replace('\\', '/');
-                if (!File.Exists(path)) continue;
-                found.Remove(info.name); // the Package Manager's copy is the one Unity compiles
-                Add(path, "Packages/" + info.name);
-                if (found.TryGetValue(info.name, out var git))
-                    git.GitUrl = info.packageId.Substring(info.packageId.IndexOf('@') + 1);
-            }
 
             return found.Values.OrderBy(m => m.name, StringComparer.Ordinal).ToList();
         }
@@ -196,20 +180,6 @@ namespace DelanordSquares.Packages
         /// bump: "patch", "minor", "major" or "none" (release the version already in package.json).
         /// Only home packages can be released. If publishing fails, the version and CHANGELOG are restored.
         /// </summary>
-        /// <summary>
-        /// Commits and pushes a home package's source to its own repository: no version bump, no changelog, no release.
-        /// </summary>
-        public static string Push(string nameOrShort, string message)
-        {
-            var manifest = GetLocal(nameOrShort);
-            if (!PackageReleaserSettings.IsHome(manifest.name))
-                throw new Exception($"{manifest.name} is an installed copy here, not its home project. Push it from the project where its source lives.");
-            if (manifest.IsEmbedded || manifest.IsGit)
-                throw new Exception($"{manifest.name} is not source here ({manifest.FolderPath}{(manifest.IsGit ? ", installed from a git URL" : "")}): push it from its home project.");
-            RequireGitHub();
-            return PackageRepository.Push(manifest, message);
-        }
-
         public static string Release(string nameOrShort, string bump, string notes)
         {
             if (!Enum.TryParse(bump, true, out VersionBump versionBump))
@@ -227,10 +197,9 @@ namespace DelanordSquares.Packages
             RequireGitHub();
 
             var newVersion = SemVer.Parse(manifest.version).Bump(bump).ToString();
-            var tag = "v" + newVersion;
-            var legacyTag = PackageManifest.TagFor(manifest.name, newVersion);
-            if (ListRemote().Any(r => r.PackageName == manifest.name && r.Version == newVersion))
-                throw new Exception($"{manifest.name} {newVersion} is already released. Pick a bump (patch, minor or major).");
+            var tag = PackageManifest.TagFor(manifest.name, newVersion);
+            if (ListRemote().Any(r => r.Tag == tag))
+                throw new Exception($"{tag} is already released. Pick a bump (patch, minor or major).");
 
             if (string.IsNullOrWhiteSpace(notes)) notes = "No notes.";
 
@@ -265,31 +234,17 @@ namespace DelanordSquares.Packages
                     dependencies = manifest.dependencies
                 }, true));
 
-                // Source first, so the tag (what a UPM git URL points at) matches the .unitypackage.
-                var repo = PackageRepository.For(manifest.name);
-                PackageRepository.Push(manifest, $"Release {newVersion}");
-                PackageRepository.Tag(manifest, newVersion);
-                GitHubCli.Run(new[]
-                {
-                    "release", "create", tag,
-                    file, manifest.ManifestPath,
-                    "--repo", repo,
-                    "--title", $"{manifest.displayName} {newVersion}",
-                    "--notes-file", notesFile
-                }, 300_000).ThrowIfFailed($"Publishing {tag} on {repo}");
-
-                // Legacy shared repository: Package Releaser 0.5 and older only look there.
                 EnsureRepository();
                 GitHubCli.Run(new[]
                 {
-                    "release", "create", legacyTag,
+                    "release", "create", tag,
                     file, manifest.ManifestPath, legacyFile,
                     "--repo", PackageReleaserSettings.Repository,
                     "--title", $"{manifest.displayName} {newVersion}",
                     "--notes-file", notesFile
-                }, 300_000).ThrowIfFailed($"Publishing {legacyTag} on {PackageReleaserSettings.Repository}");
+                }, 300_000).ThrowIfFailed($"Publishing {tag}");
 
-                return $"Released {manifest.name} {newVersion}: {repo} tag {tag} (also {legacyTag} on {PackageReleaserSettings.Repository})";
+                return $"Released {manifest.name} {newVersion} as {tag} on {PackageReleaserSettings.Repository}";
             }
             catch
             {
@@ -336,48 +291,40 @@ namespace DelanordSquares.Packages
 
         // REMOTE --------------------------------------------------------------------------------
 
-        /// <summary>
-        /// Every package release, newest version first per package: from each package repository (found by its
-        /// GitHub topic), plus releases only the legacy shared repository has.
-        /// </summary>
+        /// <summary>Every package release on the repository, newest version first per package.</summary>
         public static List<RemoteRelease> ListRemote()
         {
             RequireGitHub();
-            var releases = new List<RemoteRelease>();
-
-            var repos = GitHubCli.Run(new[]
+            var result = GitHubCli.Run(new[]
             {
-                "repo", "list", PackageReleaserSettings.Owner, "--topic", PackageRepository.Topic,
-                "--limit", "200", "--json", "name", "--jq", ".[].name"
-            }, 60_000).ThrowIfFailed("Listing package repositories").Output;
+                "release", "list", "--repo", PackageReleaserSettings.Repository,
+                "--limit", "1000", "--json", "tagName,publishedAt"
+            });
 
-            foreach (var repoName in repos.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith(PackageManifest.Prefix)))
+            if (!result.Success)
             {
-                foreach (var item in ReleasesOf(PackageReleaserSettings.Owner + "/" + repoName))
-                {
-                    var version = item.tagName?.TrimStart('v') ?? "";
-                    if (!item.tagName!.StartsWith("v") || !SemVer.TryParse(version, out _)) continue;
-                    releases.Add(new RemoteRelease
-                    {
-                        PackageName = repoName, Version = version, Tag = item.tagName, PublishedAt = item.publishedAt,
-                        Repository = PackageReleaserSettings.Owner + "/" + repoName
-                    });
-                }
+                // A repository that doesn't exist yet simply has no releases.
+                if ((result.Error + result.Output).Contains("Could not resolve to a Repository")) return new List<RemoteRelease>();
+                result.ThrowIfFailed("Listing releases");
             }
 
-            foreach (var item in ReleasesOf(PackageReleaserSettings.Repository))
+            var json = string.IsNullOrWhiteSpace(result.Output) ? "[]" : result.Output;
+            var items = JsonUtility.FromJson<ReleaseJsonList>("{\"items\":" + json + "}").items ?? Array.Empty<ReleaseJson>();
+
+            var releases = new List<RemoteRelease>();
+            foreach (var item in items)
             {
                 var slash = item.tagName?.LastIndexOf("/v", StringComparison.Ordinal) ?? -1;
                 if (slash <= 0) continue;
                 var version = item.tagName.Substring(slash + 2);
                 if (!SemVer.TryParse(version, out _)) continue;
-                var name = PackageManifest.ToFullName(item.tagName.Substring(0, slash));
-                if (releases.Any(r => r.PackageName == name && r.Version == version)) continue;
 
                 releases.Add(new RemoteRelease
                 {
-                    PackageName = name, Version = version, Tag = item.tagName, PublishedAt = item.publishedAt,
-                    Repository = PackageReleaserSettings.Repository
+                    PackageName = PackageManifest.ToFullName(item.tagName.Substring(0, slash)),
+                    Version = version,
+                    Tag = item.tagName,
+                    PublishedAt = item.publishedAt
                 });
             }
 
@@ -385,20 +332,6 @@ namespace DelanordSquares.Packages
                 .OrderBy(r => r.PackageName, StringComparer.Ordinal)
                 .ThenByDescending(r => r.SemVer)
                 .ToList();
-        }
-
-        private static ReleaseJson[] ReleasesOf(string repo)
-        {
-            var result = GitHubCli.Run(new[] { "release", "list", "--repo", repo, "--limit", "1000", "--json", "tagName,publishedAt" });
-            if (!result.Success)
-            {
-                // A repository that doesn't exist yet simply has no releases.
-                if ((result.Error + result.Output).Contains("Could not resolve to a Repository")) return Array.Empty<ReleaseJson>();
-                result.ThrowIfFailed($"Listing releases of {repo}");
-            }
-
-            var json = string.IsNullOrWhiteSpace(result.Output) ? "[]" : result.Output;
-            return JsonUtility.FromJson<ReleaseJsonList>("{\"items\":" + json + "}").items ?? Array.Empty<ReleaseJson>();
         }
 
         /// <summary>
@@ -436,21 +369,8 @@ namespace DelanordSquares.Packages
                 string current = match.Groups[1].Value;
                 bool older = SemVer.TryParse(current, out var have) && SemVer.TryParse(dependency.version, out var need) && have < need;
                 if (!older) return; // same, newer, or not a plain version (git URL, file:, ...): leave it
+                text = text.Substring(0, match.Groups[1].Index) + dependency.version + text.Substring(match.Groups[1].Index + match.Groups[1].Length);
                 log.Add($"{RegistryLogPrefix}{dependency.name} {current} -> {dependency.version}");
-            }
-            else log.Add($"{RegistryLogPrefix}added {dependency.name} {dependency.version}");
-            SetManifestEntry(dependency.name, dependency.version, manifestPath);
-        }
-
-        /// <summary>Sets one entry of Packages/manifest.json's dependencies (replacing or adding it), leaving the rest as written.</summary>
-        private static void SetManifestEntry(string packageName, string value, string manifestPath = ProjectManifestPath)
-        {
-            string text = File.ReadAllText(manifestPath);
-            var match = new System.Text.RegularExpressions.Regex(
-                "\"" + System.Text.RegularExpressions.Regex.Escape(packageName) + "\"\\s*:\\s*\"([^\"]*)\"").Match(text);
-            if (match.Success)
-            {
-                text = text.Substring(0, match.Groups[1].Index) + value + text.Substring(match.Groups[1].Index + match.Groups[1].Length);
             }
             else
             {
@@ -458,86 +378,10 @@ namespace DelanordSquares.Packages
                 if (!deps.Success) throw new Exception($"Can't find \"dependencies\" in {manifestPath}.");
                 int at = deps.Index + deps.Length;
                 bool empty = text.Substring(at).TrimStart().StartsWith("}");
-                text = text.Substring(0, at) + $"\n    \"{packageName}\": \"{value}\"" + (empty ? "\n  " : ",") + text.Substring(at);
+                text = text.Substring(0, at) + $"\n    \"{dependency.name}\": \"{dependency.version}\"" + (empty ? "\n  " : ",") + text.Substring(at);
+                log.Add($"{RegistryLogPrefix}added {dependency.name} {dependency.version}");
             }
             File.WriteAllText(manifestPath, text);
-        }
-
-        // GIT URL INSTALLS ----------------------------------------------------------------------
-
-        /// <summary>
-        /// Installs a package through the Package Manager from its repository's git URL, pinned to a release tag
-        /// (version null = latest): https://github.com/owner/com.delanordsquares.x.git#vX.Y.Z in Packages/manifest.json.
-        /// A copy installed from a .unitypackage is removed first (same GUIDs, so references survive). Delanord
-        /// dependencies are installed the same way, since the Package Manager can't resolve them itself. After this,
-        /// Install, Update and UpdateAll keep the package on its git URL.
-        /// </summary>
-        public static string InstallGit(string nameOrShort, string version = null)
-        {
-            RequireGitHub();
-            var log = new List<string>();
-            InstallGitRecursive(PackageManifest.ToFullName(nameOrShort), version, ListRemote(), new HashSet<string>(), log);
-            UnityEditor.PackageManager.Client.Resolve();
-            AssetDatabase.Refresh();
-            return string.Join("\n", log);
-        }
-
-        private static void InstallGitRecursive(string name, string version, List<RemoteRelease> remote, HashSet<string> visiting, List<string> log)
-        {
-            if (!visiting.Add(name)) return;
-
-            var repo = PackageRepository.For(name);
-            var versions = remote.Where(r => r.PackageName == name && r.Repository == repo).ToList();
-            if (versions.Count == 0)
-                throw new Exception($"{name} has no release on {repo} yet: a git URL points at a vX.Y.Z tag there. Release it once from its home project, or use Install (.unitypackage).");
-            var release = version == null
-                ? versions[0]
-                : versions.FirstOrDefault(r => r.Version == version)
-                  ?? throw new Exception($"{name} {version} is not tagged on {repo} (tags there: {string.Join(", ", versions.Select(v => v.Tag))}).");
-
-            var local = FindLocal(name);
-            if (local != null && PackageReleaserSettings.IsHome(name) && !local.IsGit)
-                throw new Exception($"{name} is a home package in this project (its source lives here). It can't also be installed from git.");
-            if (local != null && local.IsEmbedded)
-                throw new Exception($"{name} is an embedded package ({local.FolderPath}), managed by git. Update it there.");
-            if (local != null && local.IsGit && local.version == release.Version)
-            {
-                log.Add($"{name} {release.Version} already installed from git");
-                return;
-            }
-
-            foreach (var dependency in RemoteManifest(repo, release.Tag).dependencies)
-            {
-                if (!dependency.name.StartsWith(PackageManifest.Prefix)) continue; // the Package Manager resolves registry packages itself
-                var installed = FindLocal(dependency.name);
-                if (installed != null && installed.IsGit && SemVer.Parse(installed.version) >= SemVer.Parse(dependency.version)) continue;
-                InstallGitRecursive(dependency.name, null, remote, visiting, log);
-            }
-
-            if (local != null && !local.IsGit)
-            {
-                AssetDatabase.DeleteAsset(local.FolderPath);
-                log.Add($"Removed the .unitypackage copy of {name} at {local.FolderPath}");
-            }
-
-            var url = PackageRepository.GitUrl(name) + "#" + release.Tag;
-            SetManifestEntry(name, url);
-            log.Add(RegistryLogPrefix + (local == null ? $"installed {name} {release.Version} from {url}"
-                : local.IsGit ? $"updated {name} {local.version} -> {release.Version} ({url})"
-                : $"switched {name} to {url}"));
-        }
-
-        /// <summary>The package.json in a package repository at a tag.</summary>
-        private static PackageManifest RemoteManifest(string repo, string tag)
-        {
-            var json = GitHubCli.Run(new[]
-            {
-                "api", $"repos/{repo}/contents/{PackageManifest.FileName}?ref={tag}", "-H", "Accept: application/vnd.github.raw"
-            }, 60_000).ThrowIfFailed($"Reading {PackageManifest.FileName} of {repo} at {tag}").Output;
-            Directory.CreateDirectory(WorkFolder);
-            var file = WorkFolder + "/remote-package.json";
-            File.WriteAllText(file, json);
-            return PackageManifest.Load(file);
         }
 
         /// <summary>
@@ -610,20 +454,13 @@ namespace DelanordSquares.Packages
             if (!visiting.Add(name)) return;
 
             var versions = remote.Where(r => r.PackageName == name).ToList();
-            if (versions.Count == 0) throw new Exception($"{name} has no releases on GitHub ({PackageRepository.For(name)} or {PackageReleaserSettings.Repository}).");
+            if (versions.Count == 0) throw new Exception($"{name} has no releases on {PackageReleaserSettings.Repository}.");
 
             var release = version == null
                 ? versions[0]
                 : versions.FirstOrDefault(r => r.Version == version) ?? throw new Exception($"{name} {version} is not released.");
 
             var local = FindLocal(name);
-            if (local != null && local.IsGit)
-            {
-                // Installed from a git URL: update it the same way.
-                visiting.Remove(name);
-                InstallGitRecursive(name, version, remote, visiting, log);
-                return;
-            }
             if (local != null && PackageReleaserSettings.IsHome(name))
                 throw new Exception($"{name} is a home package in this project (its source lives here). Install won't overwrite it.");
             if (local != null && local.IsEmbedded)
@@ -666,13 +503,13 @@ namespace DelanordSquares.Packages
         /// <summary>Downloads a release's files; manifestPath is its package.json (package-info.json for old releases).</summary>
         private static string Download(RemoteRelease release, out string manifestPath)
         {
-            var folder = WorkFolder + "/Downloads/" + release.PackageName + "_" + release.Version;
+            var folder = WorkFolder + "/Downloads/" + release.Tag.Replace('/', '_');
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
             Directory.CreateDirectory(folder);
 
             GitHubCli.Run(new[]
             {
-                "release", "download", release.Tag, "--repo", release.Repository ?? PackageReleaserSettings.Repository,
+                "release", "download", release.Tag, "--repo", PackageReleaserSettings.Repository,
                 "--dir", folder, "--clobber"
             }, 300_000).ThrowIfFailed($"Downloading {release.Tag}");
 
@@ -696,7 +533,7 @@ namespace DelanordSquares.Packages
             foreach (var m in FindLocal())
             {
                 if (m.IsEmbedded || PackageReleaserSettings.IsHome(m.name)) continue;
-                var latest = remote.FirstOrDefault(r => r.PackageName == m.name && (!m.IsGit || r.Repository == PackageRepository.For(m.name)));
+                var latest = remote.FirstOrDefault(r => r.PackageName == m.name);
                 if (latest == null || !SemVer.TryParse(m.version, out var localVersion) || !(latest.SemVer > localVersion)) continue;
                 result.Add((m, latest));
             }
@@ -745,7 +582,7 @@ namespace DelanordSquares.Packages
             {
                 var m = local.FirstOrDefault(x => x.name == name);
                 var latest = remote.FirstOrDefault(r => r.PackageName == name);
-                var role = m == null ? "not installed" : m.IsGit ? "git URL" : m.IsEmbedded ? "embedded" : PackageReleaserSettings.IsHome(name) ? "home" : "installed";
+                var role = m == null ? "not installed" : m.IsEmbedded ? "embedded" : PackageReleaserSettings.IsHome(name) ? "home" : "installed";
                 sb.AppendLine($"{name}  local={m?.version ?? "-"}  {role}  latest={latest?.Version ?? "-"}  {m?.FolderPath}");
             }
 

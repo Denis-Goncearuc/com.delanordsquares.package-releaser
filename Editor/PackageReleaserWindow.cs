@@ -33,7 +33,7 @@ namespace DelanordSquares.Packages
             root.style.paddingTop = 6;
 
             var repoRow = Row();
-            var repoField = new TextField("GitHub repository") { value = PackageReleaserSettings.Repository, isDelayed = true, tooltip = "owner/repo. Each package gets its own repository under this owner (owner/com.delanordsquares.x); this repo is the legacy shared one, still published to for projects on Package Releaser 0.5 or older." };
+            var repoField = new TextField("GitHub repository") { value = PackageReleaserSettings.Repository, isDelayed = true, tooltip = "owner/repo whose Releases store the packages. Created (private) on the first release." };
             repoField.style.flexGrow = 1;
             repoField.RegisterValueChangedCallback(e =>
             {
@@ -118,14 +118,11 @@ namespace DelanordSquares.Packages
         {
             var card = Card();
             var isHome = PackageReleaserSettings.IsHome(manifest.name);
-            var latest = _remote.FirstOrDefault(r => r.PackageName == manifest.name
-                && (!manifest.IsGit || r.Repository == PackageRepository.For(manifest.name)));
-            var hasGitRelease = _remote.Any(r => r.PackageName == manifest.name && r.Repository == PackageRepository.For(manifest.name));
+            var latest = _remote.FirstOrDefault(r => r.PackageName == manifest.name);
 
             var title = Row();
             title.Add(Bold($"{manifest.displayName}  {manifest.version}"));
-            title.Add(manifest.IsGit ? Badge("git URL", new Color(0.45f, 0.3f, 0.5f))
-                : manifest.IsEmbedded
+            title.Add(manifest.IsEmbedded
                 ? Badge("embedded", new Color(0.5f, 0.4f, 0.2f))
                 : Badge(isHome ? "home" : "installed", isHome ? new Color(0.25f, 0.5f, 0.3f) : new Color(0.3f, 0.35f, 0.5f)));
             var spacer = new VisualElement();
@@ -145,27 +142,12 @@ namespace DelanordSquares.Packages
             if (manifest.dependencies.Length > 0)
                 card.Add(Note("Needs: " + string.Join(", ", manifest.dependencies.Select(d => $"{PackageManifest.ToShortName(d.name)} ≥ {d.version}"))));
 
-            if (manifest.IsGit)
-            {
-                card.Add(Note($"Installed by the Package Manager from {manifest.GitUrl} (read-only)."));
-                if (latest != null && SemVer.TryParse(manifest.version, out var gitVersion) && latest.SemVer > gitVersion)
-                    card.Add(new Button(() => Run("Updating", () => PackageReleaser.Install(manifest.name, latest.Version)))
-                        { text = $"Update to {latest.Version}" });
-            }
-            else if (manifest.IsEmbedded)
+            if (manifest.IsEmbedded)
             {
                 card.Add(Note("Embedded package (git submodule or local folder): version it with git."));
             }
             else if (isHome)
             {
-                card.Add(Note($"Source: github.com/{PackageRepository.For(manifest.name)}"));
-                var pushRow = Row();
-                var message = new TextField { tooltip = "Commit message: what changed. Push sends the source to the package's repository without changing the version." };
-                message.style.flexGrow = 1;
-                pushRow.Add(message);
-                pushRow.Add(new Button(() => Run("Pushing", () => PackageReleaser.Push(manifest.name, message.value))) { text = "Push" });
-                card.Add(pushRow);
-
                 var bump = new EnumField("Bump", VersionBump.Patch);
                 var notes = new TextField("Notes") { multiline = true, tooltip = "One change per line. Goes into CHANGELOG.md and the GitHub release." };
                 notes.style.minHeight = 38;
@@ -183,19 +165,10 @@ namespace DelanordSquares.Packages
                 })) { text = "Export only" });
                 card.Add(buttons);
             }
-            else
+            else if (latest != null && SemVer.TryParse(manifest.version, out var localVersion) && latest.SemVer > localVersion)
             {
-                var row = Row();
-                if (latest != null && SemVer.TryParse(manifest.version, out var localVersion) && latest.SemVer > localVersion)
-                    row.Add(new Button(() => Run("Updating", () => PackageReleaser.Install(manifest.name, latest.Version)))
-                        { text = $"Update to {latest.Version}" });
-                if (hasGitRelease)
-                    row.Add(new Button(() => Run("Switching", () => PackageReleaser.InstallGit(manifest.name)))
-                    {
-                        text = "Switch to git URL",
-                        tooltip = $"Remove this copy and let the Package Manager install {PackageRepository.GitUrl(manifest.name)} at its latest tag instead."
-                    });
-                if (row.childCount > 0) card.Add(row);
+                card.Add(new Button(() => Run("Updating", () => PackageReleaser.Install(manifest.name, latest.Version)))
+                    { text = $"Update to {latest.Version}" });
             }
 
             return card;
@@ -211,18 +184,7 @@ namespace DelanordSquares.Packages
             var popup = new PopupField<string>(versions, 0);
             popup.style.minWidth = 80;
             row.Add(popup);
-            row.Add(new Button(() => Run("Installing", () => PackageReleaser.Install(packageName, popup.value)))
-                { text = "Install", tooltip = "Import the .unitypackage into Assets/Plugins/DelanordSquares." });
-            var gitButton = new Button(() => Run("Installing", () => PackageReleaser.InstallGit(packageName, popup.value)))
-            {
-                text = "Install (git URL)",
-                tooltip = $"Let the Package Manager install {PackageRepository.GitUrl(packageName)}#v<version> (read-only, in Library/PackageCache). Needs a version tagged on the package's own repository."
-            };
-            void UpdateGitButton() => gitButton.SetEnabled(_remote.Any(r => r.PackageName == packageName && r.Version == popup.value
-                && r.Repository == PackageRepository.For(packageName)));
-            popup.RegisterValueChangedCallback(_ => UpdateGitButton());
-            UpdateGitButton();
-            row.Add(gitButton);
+            row.Add(new Button(() => Run("Installing", () => PackageReleaser.Install(packageName, popup.value))) { text = "Install" });
             card.Add(row);
             return card;
         }

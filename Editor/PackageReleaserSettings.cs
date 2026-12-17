@@ -8,9 +8,7 @@ namespace DelanordSquares.Packages
 {
     /// <summary>
     /// Two kinds of settings:
-    /// - Repository (machine-wide, EditorPrefs): "owner/repo". Its owner is where the per-package repositories live
-    ///   (owner/com.delanordsquares.x). The repo itself is the legacy shared releases repository: still read for
-    ///   older releases, and still published to so projects on Package Releaser 0.5 or older keep updating.
+    /// - Repository (machine-wide, EditorPrefs): the GitHub repo whose Releases store the .unitypackage files.
     /// - Home packages (per project, ProjectSettings/DelanordSquaresPackages.json): packages whose source lives
     ///   in this project. Only home packages can be released, and Install never overwrites them.
     /// </summary>
@@ -38,9 +36,6 @@ namespace DelanordSquares.Packages
         }
 
         public static bool HasRepository => Repository.Contains("/");
-
-        /// <summary>GitHub account or organisation that owns the package repositories.</summary>
-        public static string Owner => HasRepository ? Repository.Substring(0, Repository.IndexOf('/')) : "";
 
         public static IReadOnlyList<string> HomePackages => Project.homePackages;
 

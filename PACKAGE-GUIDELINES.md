@@ -13,8 +13,8 @@ The one invariant: **a package's assembly names, namespaces and GUIDs never chan
 layouts, `[SerializeReference]` data and docked window layouts store type names with their assembly, and assets
 reference scripts by GUID. When these stay fixed, switching a project from one mode to another is just remove + add.
 
-## 1. Folder = repository root
-Each package has its own repository (`owner/com.delanordsquares.<name>`) whose root is the package folder, unchanged:
+## 1. Folder = future repository root
+A package folder must be able to become its own git repo unchanged:
 
 ```
 <Name>/                                   e.g. ClaudeCodeWindow/
@@ -92,10 +92,8 @@ and re-imported on update.
 - Renaming a serialized field: `[FormerlySerializedAs]`. Moving or renaming a type that can be stored in data:
   `[MovedFrom]`, plus a MAJOR or at least a CHANGELOG warning.
 - Every version gets a CHANGELOG entry (`## X.Y.Z - YYYY-MM-DD`, one change per line).
-- Tags: `vX.Y.Z` in the package's own repository (what a UPM git URL points at); releases are also copied to the
-  legacy shared repository as `<short-name>/vX.Y.Z` for projects on Package Releaser 0.5 or older.
-- Fixes go to the package repository with **Push** (no version change). Release a version when it is worth one,
-  not after every fix.
+- Tags: `<short-name>/vX.Y.Z` in the shared releases repository. Once a package has its own repository (needed for a
+  submodule or a git URL without `?path=`), it is tagged `vX.Y.Z` there too, on the same commit content.
 - Only edit a package in its home project. Elsewhere, update it.
 
 ## 8. Before releasing, check
