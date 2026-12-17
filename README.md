@@ -1,0 +1,77 @@
+# Package Releaser
+
+`com.delanordsquares.package-releaser` by Delanord Squares. Editor only.
+
+Shares code between Unity projects as versioned `.unitypackage` files stored on **GitHub Releases**.
+`Tools > Delanord Squares > Package Releaser`.
+
+## Concepts
+- **Package**: a folder with a UPM `package.json` (name `com.delanordsquares.<name>`, version
+  `MAJOR.MINOR.PATCH`, description, dependencies). By convention packages live in `Assets/Plugins/DelanordSquares/<Name>/`.
+  **Rules for writing packages: `PACKAGE-GUIDELINES.md`** (next to this README). They keep every package usable as a
+  `.unitypackage`, a git URL or a git submodule: own asmdefs, `package.json`, `DelanordSquares.*` namespaces,
+  no writes into the package folder.
+- **Namespaces** start with `DelanordSquares.`. A top-level namespace such as `Editor` hides `UnityEditor.Editor` in
+  every project that imports the package.
+- **Home project**: the project that holds a package's source. Listed per project in
+  `ProjectSettings/DelanordSquaresPackages.json` (the **Home** toggle). Only home packages can be released; Install
+  never overwrites one. Edit a package only in its home project: in other projects it is replaced on every update.
+- **Repository**: one private GitHub repo (`owner/repo`, set in the window, saved per machine) that holds only
+  releases. It is created on the first release. Each release is tagged `<name>/vX.Y.Z` (e.g. `icon-assigner/v1.2.0`)
+  and has two files: `com.delanordsquares.<name>-X.Y.Z.unitypackage` and its `package.json`.
+- **Project data stays outside the package folder** (config assets, generated files): an update deletes the folder
+  before importing, so files removed in a new version don't linger. GUIDs come back with the import, so references
+  to the package's scripts and assets survive.
+
+## Setup (once per machine)
+1. Install the GitHub CLI and sign in (it holds the credentials; this tool stores no token):
+   `winget install GitHub.cli`, then `gh auth login`. Restart Unity if gh was installed while it was open (or set
+   the gh path; it is also looked for in Program Files).
+2. Open the window and set **GitHub repository**.
+
+## Window
+- Packages are found in `Assets/` and, as **embedded**, in `Packages/` (git submodules or local folders).
+  Embedded packages are listed only: git versions them, so the Releaser never exports or overwrites them.
+- **In this project**: every package with its version, home/installed badge and the latest version on GitHub.
+  - Home packages: pick **Bump** (Patch/Minor/Major/None), write **Notes** (one change per line), **Release**.
+    That bumps the version in `package.json`, adds the entry to `CHANGELOG.md`, exports, and publishes the GitHub release.
+    If publishing fails, the version and changelog are put back. **Export only** writes the `.unitypackage` to
+    `Library/DelanordSquares/Packages/` without publishing.
+  - Installed packages: **Update to X** when GitHub has a newer version.
+- **On GitHub, not in this project**: pick a version and **Install**. Missing or too-old dependencies are installed first;
+  Unity packages a package needs (`com.unity.*`) are added to `Packages/manifest.json` and resolved.
+- Install and Update first delete copies of the package's files that sit elsewhere in the project (same GUID,
+  e.g. scripts copied by hand before the package existed), so every file lands inside the package and its assembly.
+- **New package**: creates `Assets/Plugins/DelanordSquares/<Name>/` with `package.json` (0.1.0), an Editor asmdef, README, CHANGELOG and an
+  `Editor/` folder, marked as home.
+
+## Code / Claude
+Everything the window does is a static method on `DelanordSquares.Packages.PackageReleaser`, returning a
+summary string and throwing with a readable message on errors. Claude calls them through the Unity CLI:
+
+```bash
+unity command eval 'return DelanordSquares.Packages.PackageReleaser.Status();'
+unity command eval 'return DelanordSquares.Packages.PackageReleaser.Release("icon-assigner", "minor", "Add tint preview");'
+unity command eval 'return DelanordSquares.Packages.PackageReleaser.Install("icon-assigner");'
+unity command eval 'return DelanordSquares.Packages.PackageReleaser.Create("my-tool", "My Tool", "What it does");'
+unity command eval 'return DelanordSquares.Packages.PackageReleaser.Export("icon-assigner");'
+```
+
+`UpdateAll()` updates every installed package that has a newer release.
+
+**Agent skill**: `AGENT-SKILL.md` tells an AI agent how to package a system and release it through this API, and
+links to `PACKAGE-GUIDELINES.md` for the rules. On import the Package Releaser copies it to
+`.claude/skills/delanord-packages/SKILL.md` at the project root when the project has none, and refreshes a copy it
+installed earlier whenever the package's text changes. Delete the "Installed by the Package Releaser" line in the copy
+to keep your own edits. `Tools > Delanord Squares > Install Agent Skill` installs it again by hand.
+
+## Files
+- `PackageReleaser.cs`: the workflow (find, create, export, release, list, install/update with dependencies, status).
+- `PackageManifest.cs`: reads `package.json` (and `package-info.json` of copies installed from the 0.x/1.0.0 releases), writes its version. `SemVer.cs`: versions and bumps.
+- `GitHubCli.cs`: finds and runs `gh`. `PackageReleaserSettings.cs`: repository (EditorPrefs) and home packages.
+- `PackageReleaserWindow.cs`: the UI Toolkit window.
+- `AgentSkillInstaller.cs`: installs `AGENT-SKILL.md` as a Claude Code skill.
+
+## Bootstrapping a new project
+Download `package-releaser` from the repository's Releases page (or copy the `.unitypackage`) and import it once by
+hand; after that, install everything else from the window.
